@@ -3,20 +3,38 @@ import type { JSX, ReactNode, RefObject } from "react";
 import { stretches } from "./press";
 import { useRefraction } from "./refraction";
 import { createSpring } from "./spring";
+import { activeElementOf, elementFromPointOf } from "./svg";
 
 export interface MenuItem {
   label: ReactNode;
   /** Drawn ahead of the label. Where any action has one, the labels of all line up past it. */
   icon?: ReactNode;
+  /** Drawn at the trailing edge of the row (e.g. a checkmark for a selected option). */
+  trailing?: ReactNode;
   onSelect?: () => void;
   destructive?: boolean;
   disabled?: boolean;
+  title?: string;
 }
 
-export type MenuEntry = MenuItem | "separator";
+export interface MenuLabelEntry {
+  kind: "label";
+  label: ReactNode;
+}
 
-// A menu card's glass, there only while the menu is: it bends what's behind
-// it as any glass does (see refraction.ts).
+export interface MenuCustomEntry {
+  kind: "custom";
+  key: string;
+  content: ReactNode;
+}
+
+export type MenuEntry = MenuItem | "separator" | MenuLabelEntry | MenuCustomEntry;
+
+export function isMenuItem(entry: MenuEntry): entry is MenuItem {
+  return entry !== "separator" && !("kind" in entry);
+}
+
+/** A menu's glass, separate so it can grow and bend as the menu opens. */
 export function Surface({ at }: { at: RefObject<HTMLSpanElement | null> }): JSX.Element {
   useRefraction(at);
   return <span ref={at} className="lg-glass lg-menu-surface" aria-hidden />;
@@ -24,38 +42,54 @@ export function Surface({ at }: { at: RefObject<HTMLSpanElement | null> }): JSX.
 
 /** What a menu's card lists, over the plate that lights the row under the pointer. */
 export function Rows({ items, plate }: { items: MenuEntry[]; plate: RefObject<HTMLSpanElement | null> }): JSX.Element {
-  // As in a macOS menu, one icon gives every row the icons' column.
-  const icons = items.some((item) => item !== "separator" && item.icon != null);
+  const icons = items.some((item) => isMenuItem(item) && item.icon != null);
   return (
     <>
       <span ref={plate} className="lg-menu-plate" aria-hidden />
-      {items.map((item, index) =>
-        item === "separator" ? (
-          <div key={index} role="separator" className="lg-menu-separator" />
-        ) : (
+      {items.map((item, i) => {
+        if (item === "separator") {
+          return <div key={i} role="separator" className="lg-menu-separator" />;
+        }
+        if ("kind" in item) {
+          if (item.kind === "label") {
+            return (
+              <div key={i} className="lg-menu-label">
+                {item.label}
+              </div>
+            );
+          }
+          return (
+            <div key={item.key} className="lg-menu-custom">
+              {item.content}
+            </div>
+          );
+        }
+        return (
           <button
-            key={index}
+            key={i}
             type="button"
             role="menuitem"
             className="lg-menu-item"
-            data-index={index}
+            data-index={i}
             data-destructive={item.destructive ? "" : undefined}
             disabled={item.disabled}
+            title={item.title}
           >
             {icons && (
               <span className="lg-menu-icon" aria-hidden>
                 {item.icon}
               </span>
             )}
-            {item.label}
+            <span className="lg-menu-text">{item.label}</span>
+            {item.trailing != null && <span className="lg-menu-trailing">{item.trailing}</span>}
           </button>
-        ),
-      )}
+        );
+      })}
     </>
   );
 }
 
-// What a row is called: its label, without whatever its icon is drawn with.
+/** What a row is named for typeahead: its label without any text inside its icon. */
 const named = (row: HTMLElement) =>
   [...row.childNodes]
     .filter((node) => !(node instanceof Element && node.classList.contains("lg-menu-icon")))
@@ -64,14 +98,13 @@ const named = (row: HTMLElement) =>
     .trim()
     .toLowerCase();
 
-// How long a pause ends a name being typed.
 const TYPING = 1000;
 
-const resistance = (value: number) => Math.sign(value) * 7 * (1 - Math.exp((-Math.abs(value) * 0.12) / 7));
+const resistance = (v: number) => Math.sign(v) * 7 * (1 - Math.exp((-Math.abs(v) * 0.12) / 7));
 
 export type Highlight = (row: HTMLButtonElement | null) => void;
 
-/** The plate slides between a card's rows for a drag and for a hovering mouse alike. */
+/** Moves a card's plate under one row, or hides it. */
 export function plateOf(card: HTMLElement, plate: HTMLElement): Highlight {
   let current: HTMLButtonElement | null = null;
   return (row) => {
@@ -86,8 +119,6 @@ export function plateOf(card: HTMLElement, plate: HTMLElement): Highlight {
     card.dataset.scrubbing = "";
     plate.style.width = `${row.offsetWidth}px`;
     plate.style.height = `${row.offsetHeight}px`;
-    // The first row lights up in place and at once, taking over from the
-    // row's own hover background without a gap; later rows slide to it.
     if (first) plate.style.transition = "none";
     plate.style.transform = `translate(${row.offsetLeft}px, ${row.offsetTop}px)`;
     plate.style.opacity = "1";
@@ -99,10 +130,9 @@ export function plateOf(card: HTMLElement, plate: HTMLElement): Highlight {
 }
 
 /**
- * An open card's rows answer the pointer and the keys: pressed, the card
- * flexes after a drag and the row let go of is chosen; the arrows, Home and
- * End move between rows, a typed name goes to its row, Escape and Tab close
- * it. Returns what undoes it.
+ * Scrubbing, dragging, keyboard navigation and typeahead on a menu's card.
+ * `on.choose` takes the chosen row's index in `items`; `on.close` is told
+ * whether to return focus to what opened the menu.
  */
 export function listen(
   card: HTMLElement,
@@ -115,16 +145,16 @@ export function listen(
     card.style.scale = String(offset.scale);
     card.style.translate = `${offset.x}px ${offset.y}px`;
   };
-  const scale = createSpring(1, 650, 36, (value) => {
-    offset.scale = value;
+  const scale = createSpring(1, 650, 36, (v) => {
+    offset.scale = v;
     paint();
   });
-  const x = createSpring(0, 600, 30, (value) => {
-    offset.x = value;
+  const x = createSpring(0, 600, 30, (v) => {
+    offset.x = v;
     paint();
   });
-  const y = createSpring(0, 600, 30, (value) => {
-    offset.y = value;
+  const y = createSpring(0, 600, 30, (v) => {
+    offset.y = v;
     paint();
   });
 
@@ -134,95 +164,92 @@ export function listen(
   let typedAt = -Infinity;
 
   const rowAt = (clientX: number, clientY: number) => {
-    const row = document.elementFromPoint(clientX, clientY)?.closest<HTMLButtonElement>(".lg-menu-item");
+    const row = elementFromPointOf(card, clientX, clientY)?.closest<HTMLButtonElement>(".lg-menu-item");
     return row && !row.disabled && card.contains(row) ? row : null;
   };
 
-  const down = (event: PointerEvent) => {
-    if (!event.isPrimary || event.button !== 0) return;
-    gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, stretches: stretches(card) };
-    card.setPointerCapture(event.pointerId);
+  const down = (e: PointerEvent) => {
+    if (!e.isPrimary || e.button !== 0) return;
+    if ((e.target as Element)?.closest(".lg-menu-custom")) return;
+    gesture = { id: e.pointerId, x: e.clientX, y: e.clientY, stretches: stretches(card) };
+    card.setPointerCapture?.(e.pointerId);
     card.dataset.pressed = "";
     scale.set(1 + 5 / Math.max(card.offsetWidth, card.offsetHeight, 200));
-    highlight(rowAt(event.clientX, event.clientY));
+    highlight(rowAt(e.clientX, e.clientY));
   };
 
-  const move = (event: PointerEvent) => {
+  const move = (e: PointerEvent) => {
     if (!gesture) {
-      // Crossing a separator keeps the plate on the last row, so it slides
-      // across the gap to the next one instead of fading out and reappearing.
-      const row = event.pointerType === "mouse" ? rowAt(event.clientX, event.clientY) : null;
+      const row = e.pointerType === "mouse" ? rowAt(e.clientX, e.clientY) : null;
       if (row) highlight(row);
+      else if ((e.target as Element)?.closest(".lg-menu-custom")) highlight(null);
       return;
     }
-    if (event.pointerId !== gesture.id) return;
-    highlight(rowAt(event.clientX, event.clientY));
-    // Pulled after the pointer as any pressed glass is, unless it's been told to keep still (see press.ts).
+    if (e.pointerId !== gesture.id) return;
+    highlight(rowAt(e.clientX, e.clientY));
     if (!gesture.stretches) return;
-    x.set(resistance(event.clientX - gesture.x), true);
-    y.set(resistance(event.clientY - gesture.y), true);
+    x.set(resistance(e.clientX - gesture.x), true);
+    y.set(resistance(e.clientY - gesture.y), true);
   };
 
-  const end = (event: PointerEvent) => {
-    if (event.pointerId !== gesture?.id) return;
-    const chosen = event.type === "pointerup" ? rowAt(event.clientX, event.clientY) : null;
+  const end = (e: PointerEvent) => {
+    if (e.pointerId !== gesture?.id) return;
+    const chosen = e.type === "pointerup" ? rowAt(e.clientX, e.clientY) : null;
     highlight(null);
     gesture = null;
     delete card.dataset.pressed;
     scale.set(1);
     x.set(0);
     y.set(0);
-    suppressClickUntil = performance.now() + 500;
-    chosen?.click();
+    if (chosen) {
+      suppressClickUntil = performance.now() + 500;
+      chosen.click();
+    }
   };
 
-  const leave = (event: PointerEvent) => {
-    if (!gesture && event.pointerType === "mouse") highlight(null);
+  const leave = (e: PointerEvent) => {
+    if (!gesture && e.pointerType === "mouse") highlight(null);
   };
 
-  const click = (event: MouseEvent) => {
-    const row = (event.target as Element).closest<HTMLButtonElement>(".lg-menu-item");
-    if (!row || (event.detail !== 0 && performance.now() < suppressClickUntil)) return;
+  const click = (e: MouseEvent) => {
+    const row = (e.target as Element).closest<HTMLButtonElement>(".lg-menu-item");
+    if (!row || (e.detail !== 0 && performance.now() < suppressClickUntil)) return;
     on.choose(Number(row.dataset.index));
   };
 
-  const key = (event: KeyboardEvent) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
+  const key = (e: KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
       on.close(true);
-    } else if (event.key === "Tab") {
+    } else if (e.key === "Tab") {
       on.close(false);
-    } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
-      event.preventDefault();
+    } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+      e.preventDefault();
       if (!gesture) highlight(null);
       const list = rows();
-      const index = list.indexOf(document.activeElement as HTMLButtonElement);
+      if (!list.length) return;
+      const i = list.indexOf(activeElementOf(card) as HTMLButtonElement);
       const next =
-        event.key === "Home" || (index < 0 && event.key === "ArrowDown")
+        e.key === "Home" || (i < 0 && e.key === "ArrowDown")
           ? 0
-          : event.key === "End" || index < 0
+          : e.key === "End" || i < 0
             ? list.length - 1
-            : (index + (event.key === "ArrowDown" ? 1 : -1) + list.length) % list.length;
+            : (i + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length;
       list[next]?.focus();
-    } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      // Typed, a row's name finds it, as in a menu on a Mac: what's typed
-      // without a pause is the start of one, and a letter typed again goes
-      // on to the next row that starts with it.
+    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const now = performance.now();
       if (now - typedAt > TYPING) typed = "";
-      // A space is part of a name once one is under way; before, it presses the row.
-      if (event.key === " " && !typed) return;
-      event.preventDefault();
-      typed += event.key.toLowerCase();
+      if (e.key === " " && !typed) return;
+      e.preventDefault();
+      typed += e.key.toLowerCase();
       typedAt = now;
       const again = [...typed].every((letter) => letter === typed[0]);
       const sought = again ? typed[0]! : typed;
       const list = rows();
-      // From the row after this one for a letter; from this one as its name is spelt out.
-      const from = list.indexOf(document.activeElement as HTMLButtonElement) + (again ? 1 : 0);
-      const found = list
-        .map((_, index) => list[(from + index + list.length) % list.length]!)
-        .find((row) => named(row).startsWith(sought));
+      if (!list.length) return;
+      const from = list.indexOf(activeElementOf(card) as HTMLButtonElement) + (again ? 1 : 0);
+      const found = list.map((_, offset) => list[(from + offset + list.length) % list.length]!).find((row) => named(row).startsWith(sought));
       if (!found) return;
       if (!gesture) highlight(null);
       found.focus();

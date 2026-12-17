@@ -1,5 +1,7 @@
 import {
+  createContext,
   forwardRef,
+  useContext,
   useImperativeHandle,
   useRef,
   type CSSProperties,
@@ -11,6 +13,11 @@ import {
 import { cx } from "./internal/cx";
 import { usePress } from "./internal/press";
 import { useRefraction } from "./internal/refraction";
+
+const GlassSurfaceContext = createContext(false);
+
+/** True when rendered inside a `<Glass>` surface. */
+export const useInGlass = (): boolean => useContext(GlassSurfaceContext);
 
 export interface GlassProps extends HTMLAttributes<HTMLDivElement> {
   /**
@@ -24,6 +31,8 @@ export interface GlassProps extends HTMLAttributes<HTMLDivElement> {
   interactive?: boolean;
   /** A colour that tints the glass. */
   tint?: string;
+  /** Enables edge refraction on large frames above 80,000 px². */
+  refractLarge?: boolean;
 }
 
 /**
@@ -33,20 +42,24 @@ export interface GlassProps extends HTMLAttributes<HTMLDivElement> {
 export const Glass: ForwardRefExoticComponent<GlassProps & RefAttributes<HTMLDivElement>> = /* @__PURE__ */ forwardRef<
   HTMLDivElement,
   GlassProps
->(function Glass({ variant, interactive = false, tint, className, style, ...props }, forwardedRef) {
+>(function Glass({ variant, interactive = false, tint, refractLarge = false, className, style, children, ...props }, forwardedRef) {
   const ref = useRef<HTMLDivElement>(null);
   useImperativeHandle(forwardedRef, () => ref.current!);
   usePress(ref, interactive);
-  useRefraction(ref);
+  useRefraction(ref, { refractLarge });
   return (
-    <div
-      ref={ref}
-      className={cx("lg-glass", className)}
-      data-variant={variant}
-      data-interactive={interactive ? "" : undefined}
-      data-tint={tint ? "" : undefined}
-      style={tint ? ({ ...style, "--lg-tint": tint } as CSSProperties) : style}
-      {...props}
-    />
+    <GlassSurfaceContext.Provider value={true}>
+      <div
+        ref={ref}
+        className={cx("lg-glass", className)}
+        data-variant={variant}
+        data-interactive={interactive ? "" : undefined}
+        data-tint={tint ? "" : undefined}
+        style={tint ? ({ ...style, "--lg-tint": tint } as CSSProperties) : style}
+        {...props}
+      >
+        {children}
+      </div>
+    </GlassSurfaceContext.Provider>
   );
 });

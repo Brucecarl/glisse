@@ -127,7 +127,7 @@ export function ScrollEdges({ view, bar = false, foot = false }: { view: RefObje
     // WebKit blurs a backdrop all the way down to the page, which covers the
     // text, and draws a filter on HTML too slowly to scroll under.
     const within = boxUnits() ? undefined : soften(`lg-scroll-${++made}`, foot);
-    if (within) container().append(within.filter);
+    if (within) container(element).append(within.filter);
     let state = "";
     let under = "";
     let over = "";

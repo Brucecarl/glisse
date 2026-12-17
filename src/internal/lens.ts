@@ -1,5 +1,5 @@
 import { springing, within } from "./spring";
-import { container, svg } from "./svg";
+import { container, filterRootOf, svg } from "./svg";
 
 // A lens is glass over content of its own, like a switch's thumb over its
 // track, or a panel over the content marked as its backdrop. As in Aave's web
@@ -975,7 +975,7 @@ function render(surface: Surface): void {
       box,
       standIn,
     );
-    container().append(surface.graph.filter);
+    container(content).append(surface.graph.filter);
     surface.built = structure;
     surface.placed = "";
   }
@@ -1324,7 +1324,7 @@ export function createBackdropLens(glass: HTMLElement, options: LensOptions): Ba
       if (fitted.key !== key) {
         built?.filter.remove();
         built = graph([{ maps: fitted.maps, shine: 0, blur: fitted.blur }], false, false);
-        container().append(built.filter);
+        container(glass).append(built.filter);
         key = fitted.key;
       }
       draw();
@@ -1337,7 +1337,8 @@ export function createBackdropLens(glass: HTMLElement, options: LensOptions): Ba
   };
 }
 
-const backdrops = new Map<string, string>();
+const backdropsByRoot = new WeakMap<Node, Map<string, string>>();
+let backdropSeq = 0;
 
 /**
  * Fits glass that bends its own backdrop, as only Chromium can: a lens's
@@ -1348,14 +1349,20 @@ export function fitBackdropLens(glass: HTMLElement, options: LensOptions, sized:
   const fitted = fit(glass, options, sized);
   if (!fitted) return;
   const { maps, key, shine, reach, dispersion, width, height } = fitted;
+  const scope = filterRootOf(glass);
+  let backdrops = backdropsByRoot.get(scope);
+  if (!backdrops) {
+    backdrops = new Map<string, string>();
+    backdropsByRoot.set(scope, backdrops);
+  }
   const id = `${key}|${reach}|${dispersion}`;
   let name = backdrops.get(id);
   if (!name) {
     const built = graph([{ maps, shine }], false, false);
     place(built, [{ x: 0, y: 0, width, height, reach, dispersion, blur: 0 }], width, height, false);
-    name = `glisse-backdrop-${backdrops.size}`;
+    name = `glisse-backdrop-${backdropSeq++}`;
     built.filter.id = name;
-    container().append(built.filter);
+    container(glass).append(built.filter);
     backdrops.set(id, name);
   }
   glass.style.setProperty("--lg-filter", `url("#${name}") var(--lg-finish, saturate(1.5))`);

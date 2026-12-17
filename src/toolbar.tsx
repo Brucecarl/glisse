@@ -5,7 +5,6 @@ import {
   useRef,
   type ForwardRefExoticComponent,
   type HTMLAttributes,
-  type JSX,
   type KeyboardEvent,
   type ReactNode,
   type RefAttributes,
@@ -47,6 +46,11 @@ export interface ToolbarTitleProps extends Omit<HTMLAttributes<HTMLDivElement>, 
   subtitle?: ReactNode;
 }
 
+export interface ToolbarGroupProps extends HTMLAttributes<HTMLDivElement> {
+  /** Disables whole-capsule press scaling/stretch (e.g. while dragging a floating bar). */
+  pressable?: boolean;
+}
+
 /**
  * A window's title in its toolbar, as on macOS: a line of bold type, with a
  * smaller line under it if there's more to say. Too long for the room it has,
@@ -64,15 +68,28 @@ export const ToolbarTitle: ForwardRefExoticComponent<ToolbarTitleProps & RefAttr
   );
 });
 
+/** A single capsule of toolbar glass (`.lg-glass.lg-toolbar-group`). */
+export const ToolbarGroup: ForwardRefExoticComponent<ToolbarGroupProps & RefAttributes<HTMLDivElement>> = /* @__PURE__ */ forwardRef<
+  HTMLDivElement,
+  ToolbarGroupProps
+>(function ToolbarGroup({ pressable = true, className, children, ...props }, forwardedRef) {
+  const ref = useRef<HTMLDivElement>(null);
+  useImperativeHandle(forwardedRef, () => ref.current!);
+  usePress(ref, pressable);
+  useRefraction(ref);
+  return (
+    <div ref={ref} role="group" className={cx("lg-glass lg-toolbar-group", className)} {...props}>
+      {children}
+    </div>
+  );
+});
+
 const isGroup = (entry: ToolbarEntry): entry is ToolbarItem[] =>
   Array.isArray(entry) && entry.every((item) => item != null && typeof item === "object" && !isValidElement(item) && "label" in item);
 
 function Group({ items }: { items: ToolbarItem[] }) {
-  const ref = useRef<HTMLDivElement>(null);
-  usePress(ref);
-  useRefraction(ref);
   return (
-    <div ref={ref} role="group" className="lg-glass lg-toolbar-group">
+    <ToolbarGroup>
       {items.map((item, index) => {
         const shared = {
           className: "lg-toolbar-item",
@@ -87,7 +104,7 @@ function Group({ items }: { items: ToolbarItem[] }) {
           <button key={index} type="button" aria-pressed={item.pressed} disabled={item.disabled} {...shared} />
         );
       })}
-    </div>
+    </ToolbarGroup>
   );
 }
 
@@ -102,13 +119,9 @@ export const Toolbar: ForwardRefExoticComponent<ToolbarProps & RefAttributes<HTM
   const ref = useRef<HTMLDivElement>(null);
   useImperativeHandle(forwardedRef, () => ref.current!);
 
-  // Tab stops at each of its buttons in turn, as on macOS. The arrows move
-  // between them too, as in any toolbar. Fields and controls with arrows of
-  // their own keep them.
   const step = (event: KeyboardEvent<HTMLDivElement>) => {
     onKeyDown?.(event);
     if (event.defaultPrevented || !(event.target as Element).matches(".lg-toolbar-item")) return;
-    // Towards the end of the line, which on a right-to-left page is the left.
     const forward = getComputedStyle(ref.current!).direction === "rtl" ? "ArrowLeft" : "ArrowRight";
     const back = forward === "ArrowLeft" ? "ArrowRight" : "ArrowLeft";
     const by = event.key === forward ? 1 : event.key === back ? -1 : 0;
@@ -122,13 +135,7 @@ export const Toolbar: ForwardRefExoticComponent<ToolbarProps & RefAttributes<HTM
   };
 
   return (
-    <div
-      ref={ref}
-      role="toolbar"
-      className={cx("lg-toolbar", className)}
-      onKeyDown={step}
-      {...props}
-    >
+    <div ref={ref} role="toolbar" className={cx("lg-toolbar", className)} onKeyDown={step} {...props}>
       {items.map((entry, index) =>
         entry === "spacer" ? (
           <span key={index} className="lg-toolbar-spacer" />

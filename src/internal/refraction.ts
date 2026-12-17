@@ -19,7 +19,7 @@ import {
 } from "./lens";
 import { createDrawnLens, drawsLens } from "./drawn";
 import { createOpticLens, drawsWhole } from "./optics";
-import { container, svg } from "./svg";
+import { container, filterRootOf, svg } from "./svg";
 
 // Glass bends what's behind it as light does through a rounded bezel (see
 // lens.ts): straight in from its rim, most at the very edge, through a band
@@ -334,7 +334,7 @@ function together(): void {
 const repaints = new Set<() => void>();
 let unwatch: (() => void) | undefined;
 
-export function onThemeChange(repaint: () => void): () => void {
+export function onThemeChange(repaint: () => void, target?: Element | null): () => void {
   repaints.add(repaint);
   if (!unwatch) {
     const run = () => {
@@ -350,7 +350,18 @@ export function onThemeChange(repaint: () => void): () => void {
       scheme.removeEventListener?.("change", run);
     };
   }
+  let shadowObserver: MutationObserver | undefined;
+  const root = target?.getRootNode();
+  if (root instanceof ShadowRoot) {
+    shadowObserver = new MutationObserver(() => {
+      together();
+      repaint();
+    });
+    shadowObserver.observe(root.host, { attributes: true, attributeFilter: ["data-theme"] });
+    shadowObserver.observe(root, { attributes: true, attributeFilter: ["data-theme"], subtree: true });
+  }
   return () => {
+    shadowObserver?.disconnect();
     repaints.delete(repaint);
     if (repaints.size) return;
     unwatch?.();
@@ -814,38 +825,42 @@ function bend(element: HTMLElement, source: HTMLElement): Fitting {
 // above this area, in CSS pixels, frosts what's behind it and keeps its
 // painted rim, but doesn't bend.
 const VAST = 80_000;
+const LARGE_VAST = 1_600_000;
 
-/**
- * Bends what's behind the element. Content marked `data-glisse-backdrop`
- * behind it is bent in every browser: filtered with the glass's lens placed
- * where the glass stands, or in WebKit drawn bent by the glass. Over anything else, Chromium filters the live
- * backdrop with the same lens, and other browsers keep the frost and the lit
- * rim. `selection` is the tab bar's lifted lens, whose own bend is below;
- * with `bendsBackdrop` false it only takes its rims, and bends its backdrop
- * itself.
- *
- * The glass reads its settings (--lg-glass-bend, --lg-glass-dispersion,
- * --lg-rim-shine) when it fits, and again each time it renders, so settings
- * set from React, on it or above it, take effect at once.
- *
- * Plain glass with `bendsBackdrop` false only frosts what's behind it, as
- * glass too large to bend does (see VAST), and as any glass does under
- * `data-glisse-refraction="off"` (see flat, in lens.ts).
- */
-/**
- * The glass this stands on, if it's inside one. Glass on glass has the glass under it behind it, not the page: it's
- * a faint layer on that (see styles.css), as a control in a panel is on a Mac. What opens over the page from inside
- * glass, as a menu's card, isn't on it.
- */
+export interface RefractionOptions {
+  selection?: boolean;
+  bendsBackdrop?: boolean;
+  refractLarge?: boolean;
+}
+
 export function glassUnder(element: HTMLElement): HTMLElement | null {
   for (let at = element.parentElement; at; at = at.parentElement) {
     if (at.classList.contains("lg-glass")) return at;
-    if (at.hasAttribute("popover") || at.matches("dialog, .lg-menu-card, .lg-combobox-card, .lg-context-menu-card")) return null;
+    if (
+      at.hasAttribute("popover") ||
+      at.hasAttribute("data-lg-portal") ||
+      at.hasAttribute("data-radix-popper-content-wrapper") ||
+      at.matches("dialog, .lg-menu-card, .lg-combobox-card, .lg-context-menu-card")
+    ) {
+      return null;
+    }
   }
   return null;
 }
 
-export function useRefraction(ref: RefObject<HTMLElement | null>, selection = false, bendsBackdrop = true): void {
+export function useRefraction(
+  ref: RefObject<HTMLElement | null>,
+  selectionOrOptions: boolean | RefractionOptions = false,
+  bendsBackdropArg = true,
+): void {
+  const opts: RefractionOptions =
+    typeof selectionOrOptions === "boolean"
+      ? { selection: selectionOrOptions, bendsBackdrop: bendsBackdropArg }
+      : selectionOrOptions;
+  const selection = opts.selection ?? false;
+  const bendsBackdrop = opts.bendsBackdrop ?? true;
+  const refractLarge = opts.refractLarge ?? false;
+  const maxArea = refractLarge ? LARGE_VAST : VAST;
   const refit = useRef<(() => void) | null>(null);
   // Its rim is painted before it's first seen. The rest of its fitting, the
   // costlier part, waits for the page to be idle: without this the glass
@@ -858,7 +873,7 @@ export function useRefraction(ref: RefObject<HTMLElement | null>, selection = fa
       element.toggleAttribute("data-within", !!glassUnder(element));
       paintRim(element);
     }
-  }, [ref, selection, bendsBackdrop]);
+  }, [ref, selection, bendsBackdrop, maxArea]);
   // In time for the first paint too: what watches its size is told of it before then.
   useLayout(() => {
     const element = ref.current;
@@ -887,7 +902,13 @@ export function useRefraction(ref: RefObject<HTMLElement | null>, selection = fa
             element,
             () => {
               paintRim(element);
-              if (bendsBackdrop && !flat(element) && refractsBackdrop() && whole.offsetWidth * whole.offsetHeight <= VAST) {
+              if (
+                bendsBackdrop &&
+                !element.hasAttribute("data-within") &&
+                !flat(element) &&
+                refractsBackdrop() &&
+                whole.offsetWidth * whole.offsetHeight <= maxArea
+              ) {
                 fitBackdropLens(element, GLASS, whole);
                 across = whole.offsetWidth;
                 down = whole.offsetHeight;
@@ -991,7 +1012,7 @@ export function useRefraction(ref: RefObject<HTMLElement | null>, selection = fa
     fitting = over(source);
     refit.current = () => fitting.refit();
     grown.observe(element);
-    const stopWatching = onThemeChange(() => paintRim(element, false, true));
+    const stopWatching = onThemeChange(() => paintRim(element, false, true), element);
     // Turned flat, or back, it's fitted again even with nothing marked behind it: its own backdrop is what it bent.
     let level = flat(element);
     const stopFinding = onBackdropChange(() => {
@@ -1010,7 +1031,7 @@ export function useRefraction(ref: RefObject<HTMLElement | null>, selection = fa
       fitting.stop();
       element.removeAttribute("data-rim");
     };
-  }, [ref, selection, bendsBackdrop]);
+  }, [ref, selection, bendsBackdrop, maxArea]);
   // After every render: cheap when nothing changed, as the maps are cached.
   useEffect(() => refit.current?.());
 }
@@ -1054,7 +1075,8 @@ interface Selection {
   brightRim: string;
 }
 
-const selections = new Map<string, Selection>();
+const selectionsByRoot = new WeakMap<Node, Map<string, Selection>>();
+let selectionSeq = 0;
 
 function profile(bezel: number, thickness: number): { samples: Float32Array; maximum: number } {
   const samples = new Float32Array(128);
@@ -1149,14 +1171,20 @@ function selectionMaps({ width, height, radius, exponent = 2 }: Shape) {
 
 // The filter only bends the rim. The rim highlight is applied in CSS, which
 // Chromium positions correctly when it repaints part of the glass.
-function selectionLens(shape: Shape): Selection {
+function selectionLens(shape: Shape, target: HTMLElement): Selection {
   const { width, height } = shape;
+  const scope = filterRootOf(target);
+  let selections = selectionsByRoot.get(scope);
+  if (!selections) {
+    selections = new Map<string, Selection>();
+    selectionsByRoot.set(scope, selections);
+  }
   const key = [width, height, shape.radius, shape.exponent ?? 2].join("-");
   const cached = selections.get(key);
   if (cached) return cached;
 
   const { displacement, highlight, brightHighlight, scale } = selectionMaps(shape);
-  const id = `glisse-selection-${selections.size}`;
+  const id = `glisse-selection-${selectionSeq++}`;
   const box = { x: 0, y: 0, width, height };
   const filter = svg("filter", {
     id,
@@ -1188,7 +1216,7 @@ function selectionLens(shape: Shape): Selection {
     svg("feComposite", { in: "r", in2: "g", operator: "arithmetic", k2: 1, k3: 1, result: "rg" }),
     svg("feComposite", { in: "rg", in2: "b", operator: "arithmetic", k2: 1, k3: 1 }),
   );
-  container().append(filter);
+  container(target).append(filter);
 
   const result = { filter: `url("#${id}")`, rim: `url("${highlight}")`, brightRim: `url("${brightHighlight}")` };
   selections.set(key, result);
@@ -1198,7 +1226,7 @@ function selectionLens(shape: Shape): Selection {
 function fitSelection(element: HTMLElement, filtered: boolean): void {
   const shape = shapeOf(element);
   if (!shape) return;
-  const { filter, rim, brightRim } = selectionLens(shape);
+  const { filter, rim, brightRim } = selectionLens(shape, element);
   if (filtered && flat(element)) element.style.removeProperty("--lg-filter");
   else if (filtered) element.style.setProperty("--lg-filter", filter);
   element.style.setProperty("--lg-rim", rim);

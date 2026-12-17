@@ -13,7 +13,7 @@ import { createPortal } from "react-dom";
 
 import { cx } from "./internal/cx";
 import { quiet, unseen } from "./internal/lens";
-import { listen, plateOf, Rows, Surface, type MenuEntry } from "./internal/menu-rows";
+import { isMenuItem, listen, plateOf, Rows, Surface, type MenuEntry } from "./internal/menu-rows";
 import { kindOf, rehearsing } from "./internal/refraction";
 import { createSpring, type Spring } from "./internal/spring";
 
@@ -283,7 +283,7 @@ export const ContextMenu: ForwardRefExoticComponent<ContextMenuProps & RefAttrib
     };
     const choose = (index: number) => {
       const item = latest.current.items[index];
-      if (!item || item === "separator") return;
+      if (!item || !isMenuItem(item)) return;
       close();
       item.onSelect?.();
     };
