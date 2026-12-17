@@ -3,4 +3,4 @@ import css from "./styles.css?inline";
 
 insertStyles(css);
 
-export * from "./shadow";
+export * from "./components";
