@@ -176,7 +176,7 @@ export function usePress(ref: RefObject<HTMLElement | null>, active = true): voi
     };
     const ready = rehearsing(
       (done) => {
-        if (quiet() || pointer || el.matches(":disabled") || unseen(el)) return done();
+        if (quiet() || pointer || el.matches(":disabled") || unseen(el) || el.getRootNode() instanceof ShadowRoot) return done();
         const { width, height } = el.getBoundingClientRect();
         const pulled = stretches(el);
         copy = understudy(el);

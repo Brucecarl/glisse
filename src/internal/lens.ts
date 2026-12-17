@@ -873,7 +873,7 @@ function fit(glass: HTMLElement, options: LensOptions, sized: HTMLElement = glas
   const bends = !flat(glass);
   const reach = bends ? bent : 0;
   const shine = options.paintsLight ? 0 : options.shine === undefined ? page : Math.sign(page) * options.shine;
-  const density = Math.min(devicePixelRatio || 1, 2);
+  const density = width * height > 80_000 ? 1 : Math.min(devicePixelRatio || 1, 2);
   // Glass that paints its own light uses only where the map bends, which is
   // the same on any page.
   const theme = page < 0 && !options.paintsLight ? LIGHT : DARK;

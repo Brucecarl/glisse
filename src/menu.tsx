@@ -163,7 +163,15 @@ export const Menu: ForwardRefExoticComponent<MenuProps & RefAttributes<HTMLDivEl
       () =>
         rehearsing(
           (done) => {
-            if (quiet() || phaseNow.current !== "closed" || !triggerRef.current || unseen(triggerRef.current)) return done();
+            if (
+              quiet() ||
+              phaseNow.current !== "closed" ||
+              !triggerRef.current ||
+              unseen(triggerRef.current) ||
+              triggerRef.current.getRootNode() instanceof ShadowRoot
+            ) {
+              return done();
+            }
             drawn.current = done;
             setPhase("ahead");
           },

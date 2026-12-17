@@ -871,7 +871,7 @@ function fit(glass, options, sized = glass) {
 	const bends = !flat(glass);
 	const reach = bends ? bent : 0;
 	const shine = options.paintsLight ? 0 : options.shine === void 0 ? page : Math.sign(page) * options.shine;
-	const density = Math.min(devicePixelRatio || 1, 2);
+	const density = width * height > 8e4 ? 1 : Math.min(devicePixelRatio || 1, 2);
 	const theme = page < 0 && !options.paintsLight ? LIGHT : DARK;
 	const light = options.edgeWidth === void 0 ? theme : {
 		...theme,
@@ -3211,6 +3211,29 @@ function together() {
 const repaints = /* @__PURE__ */ new Set();
 let unwatch;
 function onThemeChange(repaint, target) {
+	const root = target?.getRootNode();
+	if (root instanceof ShadowRoot) {
+		const run = () => {
+			together();
+			repaint();
+		};
+		const shadowObserver = new MutationObserver(run);
+		shadowObserver.observe(root.host, {
+			attributes: true,
+			attributeFilter: ["data-theme"]
+		});
+		shadowObserver.observe(root, {
+			attributes: true,
+			attributeFilter: ["data-theme"],
+			subtree: true
+		});
+		const scheme = matchMedia("(prefers-color-scheme: dark)");
+		scheme.addEventListener?.("change", run);
+		return () => {
+			shadowObserver.disconnect();
+			scheme.removeEventListener?.("change", run);
+		};
+	}
 	repaints.add(repaint);
 	if (!unwatch) {
 		const run = () => {
@@ -3230,25 +3253,7 @@ function onThemeChange(repaint, target) {
 			scheme.removeEventListener?.("change", run);
 		};
 	}
-	let shadowObserver;
-	const root = target?.getRootNode();
-	if (root instanceof ShadowRoot) {
-		shadowObserver = new MutationObserver(() => {
-			together();
-			repaint();
-		});
-		shadowObserver.observe(root.host, {
-			attributes: true,
-			attributeFilter: ["data-theme"]
-		});
-		shadowObserver.observe(root, {
-			attributes: true,
-			attributeFilter: ["data-theme"],
-			subtree: true
-		});
-	}
 	return () => {
-		shadowObserver?.disconnect();
 		repaints.delete(repaint);
 		if (repaints.size) return;
 		unwatch?.();
@@ -3549,7 +3554,8 @@ function watchSizes() {
 		sizes.observe(content);
 	}
 }
-function onBackdropChange(found) {
+function onBackdropChange(found, target) {
+	if (target?.getRootNode() instanceof ShadowRoot) return () => {};
 	if (!watcher) {
 		watcher = new MutationObserver((records) => {
 			if (finding || !records.some((record) => record.type === "attributes" || marked(record.addedNodes) || marked(record.removedNodes))) return;
@@ -3684,6 +3690,17 @@ function useRefraction(ref, selectionOrOptions = false, bendsBackdropArg = true)
 				stop();
 			};
 		}
+		const within = element.hasAttribute("data-within");
+		const inShadow = element.getRootNode() instanceof ShadowRoot;
+		if (within && inShadow) {
+			const fitting = refitting(element, () => paintRim(element), ["--lg-rim"], () => rimless(element), () => paintRim(element, true), true);
+			const stopWatching = onThemeChange(() => paintRim(element, false, true), element);
+			return () => {
+				stopWatching();
+				fitting.stop();
+				element.removeAttribute("data-rim");
+			};
+		}
 		let across = 0;
 		let down = 0;
 		const whole = extent(element) ?? element;
@@ -3779,7 +3796,7 @@ function useRefraction(ref, selectionOrOptions = false, bendsBackdropArg = true)
 			if (level === flat(element)) return;
 			level = !level;
 			fitting.refit();
-		});
+		}, element);
 		return () => {
 			refit.current = null;
 			grown.disconnect();
@@ -3796,7 +3813,11 @@ function useRefraction(ref, selectionOrOptions = false, bendsBackdropArg = true)
 		bendsBackdrop,
 		maxArea
 	]);
-	useEffect(() => refit.current?.());
+	useEffect(() => {
+		const el = ref.current;
+		if (!el || el.getRootNode() instanceof ShadowRoot) return;
+		refit.current?.();
+	});
 }
 const SELECTION_PROPERTIES = [
 	"--lg-filter",
@@ -4319,7 +4340,7 @@ function usePress(ref, active = true) {
 			copy = null;
 		};
 		const ready = rehearsing((done) => {
-			if (quiet() || pointer || el.matches(":disabled") || unseen(el)) return done();
+			if (quiet() || pointer || el.matches(":disabled") || unseen(el) || el.getRootNode() instanceof ShadowRoot) return done();
 			const { width, height } = el.getBoundingClientRect();
 			const pulled = stretches(el);
 			copy = understudy(el);
@@ -5980,7 +6001,7 @@ const Menu = /* @__PURE__ */ forwardRef(function Menu({ items, "aria-label": lab
 		drawn.current = null;
 	});
 	useEffect(() => rehearsing((done) => {
-		if (quiet() || phaseNow.current !== "closed" || !triggerRef.current || unseen(triggerRef.current)) return done();
+		if (quiet() || phaseNow.current !== "closed" || !triggerRef.current || unseen(triggerRef.current) || triggerRef.current.getRootNode() instanceof ShadowRoot) return done();
 		drawn.current = done;
 		setPhase("ahead");
 	}, () => setPhase((now) => now === "ahead" ? "closed" : now), () => `menu|${latest.current.items.length}|${triggerRef.current ? kindOf(triggerRef.current) : ""}`, triggerRef.current), []);
@@ -6373,6 +6394,7 @@ function ScrollEdges({ view, bar = false, foot = false }) {
 		const scroller = around?.querySelector(":scope > .lg-scroller");
 		const length = scroller?.firstElementChild;
 		if (!element || !around || !edge || !scroller || !length) return;
+		if (!bar && !foot) return;
 		const within = boxUnits() ? void 0 : soften(`lg-scroll-${++made}`, foot);
 		if (within) container(element).append(within.filter);
 		let state = "";

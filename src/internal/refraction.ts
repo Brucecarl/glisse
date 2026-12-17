@@ -335,6 +335,22 @@ const repaints = new Set<() => void>();
 let unwatch: (() => void) | undefined;
 
 export function onThemeChange(repaint: () => void, target?: Element | null): () => void {
+  const root = target?.getRootNode();
+  if (root instanceof ShadowRoot) {
+    const run = () => {
+      together();
+      repaint();
+    };
+    const shadowObserver = new MutationObserver(run);
+    shadowObserver.observe(root.host, { attributes: true, attributeFilter: ["data-theme"] });
+    shadowObserver.observe(root, { attributes: true, attributeFilter: ["data-theme"], subtree: true });
+    const scheme = matchMedia("(prefers-color-scheme: dark)");
+    scheme.addEventListener?.("change", run);
+    return () => {
+      shadowObserver.disconnect();
+      scheme.removeEventListener?.("change", run);
+    };
+  }
   repaints.add(repaint);
   if (!unwatch) {
     const run = () => {
@@ -350,18 +366,7 @@ export function onThemeChange(repaint: () => void, target?: Element | null): () 
       scheme.removeEventListener?.("change", run);
     };
   }
-  let shadowObserver: MutationObserver | undefined;
-  const root = target?.getRootNode();
-  if (root instanceof ShadowRoot) {
-    shadowObserver = new MutationObserver(() => {
-      together();
-      repaint();
-    });
-    shadowObserver.observe(root.host, { attributes: true, attributeFilter: ["data-theme"] });
-    shadowObserver.observe(root, { attributes: true, attributeFilter: ["data-theme"], subtree: true });
-  }
   return () => {
-    shadowObserver?.disconnect();
     repaints.delete(repaint);
     if (repaints.size) return;
     unwatch?.();
@@ -705,7 +710,12 @@ function watchSizes(): void {
   }
 }
 
-export function onBackdropChange(found: () => void): () => void {
+export function onBackdropChange(found: () => void, target?: Element | null): () => void {
+  // Inside a ShadowRoot (e.g. browser extension overlays), never attach a subtree
+  // MutationObserver to the host webpage's entire document.documentElement.
+  if (target?.getRootNode() instanceof ShadowRoot) {
+    return () => {};
+  }
   if (!watcher) {
     watcher = new MutationObserver((records) => {
       if (finding || !records.some((record) => record.type === "attributes" || marked(record.addedNodes) || marked(record.removedNodes)))
@@ -887,6 +897,27 @@ export function useRefraction(
         stop();
       };
     }
+    const within = element.hasAttribute("data-within");
+    const inShadow = element.getRootNode() instanceof ShadowRoot;
+    // Nested glass-on-glass controls don't refract the host page backdrop:
+    // they only need their painted rim on resize and theme flip.
+    if (within && inShadow) {
+      const fitting = refitting(
+        element,
+        () => paintRim(element),
+        ["--lg-rim"],
+        () => rimless(element),
+        () => paintRim(element, true),
+        true,
+      );
+      const stopWatching = onThemeChange(() => paintRim(element, false, true), element);
+      return () => {
+        stopWatching();
+        fitting.stop();
+        element.removeAttribute("data-rim");
+      };
+    }
+
     // The size its lens was last drawn for.
     let across = 0;
     let down = 0;
@@ -1020,7 +1051,7 @@ export function useRefraction(
       if (level === flat(element)) return;
       level = !level;
       fitting.refit();
-    });
+    }, element);
     return () => {
       refit.current = null;
       grown.disconnect();
@@ -1032,8 +1063,13 @@ export function useRefraction(
       element.removeAttribute("data-rim");
     };
   }, [ref, selection, bendsBackdrop, maxArea]);
-  // After every render: cheap when nothing changed, as the maps are cached.
-  useEffect(() => refit.current?.());
+  // After render for document-level glass (e.g. dynamic inline CSS var changes);
+  // Shadow DOM controls rely on ResizeObserver + onThemeChange to avoid per-keystroke layout thrashing.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || el.getRootNode() instanceof ShadowRoot) return;
+    refit.current?.();
+  });
 }
 
 // A segmented control's lifted lens, on a light page, bends the track and the

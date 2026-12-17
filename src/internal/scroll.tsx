@@ -124,8 +124,9 @@ export function ScrollEdges({ view, bar = false, foot = false }: { view: RefObje
     const scroller = around?.querySelector<HTMLElement>(":scope > .lg-scroller");
     const length = scroller?.firstElementChild as HTMLElement | null | undefined;
     if (!element || !around || !edge || !scroller || !length) return;
-    // WebKit blurs a backdrop all the way down to the page, which covers the
-    // text, and draws a filter on HTML too slowly to scroll under.
+    // Without an overlapping floating bar or footer, native scrolling needs neither
+    // the 4-stage SVG Gaussian blur filter nor synced backdrop-blur edge layers.
+    if (!bar && !foot) return;
     const within = boxUnits() ? undefined : soften(`lg-scroll-${++made}`, foot);
     if (within) container(element).append(within.filter);
     let state = "";
